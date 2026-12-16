@@ -51,39 +51,107 @@ public final class Token {
 
     // ------------------------------------------------------------------ parsing
 
+    /** Directives the parser understands; anything else is reported by {@link #problems(String)}. */
+    static final Set<String> DIRECTIVES = Set.of("owner", "full", "scope", "scp", "scopes", "aud", "audience", "client", "azp",
+            "client_id", "iss", "issuer", "tenant", "tid", "exp", "expired", "expect", "deny", "reject");
+
     /** Parse every {@code [name]} block; the token marked {@code @owner} (or the first one) is the owner token. */
     public static List<Token> parse(String text) {
+        return parse(text, new ArrayList<>());
+    }
+
+    /**
+     * Everything in the Tokens box that will not be used as the tester probably intends: lines that are ignored,
+     * unknown directives, invalid header names, tokens without a header, duplicate names, several owners, fewer than
+     * two tokens. Shown under the box when the settings change or are saved; empty = the box is fine.
+     */
+    public static List<String> problems(String text) {
+        List<String> out = new ArrayList<>();
+        List<Token> ts = parse(text, out);
+        if (ts.isEmpty()) out.add(0, "No tokens defined: add a [name] block with the owner's token header.");
+        else if (ts.size() < 2) out.add(0, "Only one token: define at least one more token to compare with the owner token.");
+        return out;
+    }
+
+    private static List<Token> parse(String text, List<String> problems) {
         List<Token> out = new ArrayList<>();
         Token cur = null;
         if (text == null) return out;
+        Set<String> names = new java.util.HashSet<>();
+        int lineNo = 0;
         for (String raw : text.split("\r?\n")) {
+            lineNo++;
             String line = raw.trim();
             if (line.isEmpty() || line.startsWith("#")) continue;
             if (line.startsWith("[") && line.endsWith("]")) {
                 String n = line.substring(1, line.length() - 1).trim();
-                cur = new Token(n.isEmpty() ? "token" + (out.size() + 1) : n);
+                if (n.isEmpty()) n = "token" + (out.size() + 1);
+                String unique = n;
+                for (int i = 2; names.contains(unique.toLowerCase(Locale.ROOT)); i++) unique = n + "#" + i;
+                if (!unique.equals(n)) problems.add("line " + lineNo + ": the name [" + n + "] is used twice; this block is named [" + unique + "]");
+                names.add(unique.toLowerCase(Locale.ROOT));
+                cur = new Token(unique);
                 out.add(cur);
                 continue;
             }
-            if (cur == null) { cur = new Token("token1"); out.add(cur); }
+            if (cur == null) {
+                cur = new Token("token1");
+                names.add("token1");
+                out.add(cur);
+            }
             if (line.startsWith("@")) {
                 String d = line.substring(1).trim();
                 int sp = indexOfSep(d);
                 String key = (sp < 0 ? d : d.substring(0, sp)).trim().toLowerCase(Locale.ROOT);
                 String val = sp < 0 ? "" : d.substring(sp + 1).trim();
+                if (!DIRECTIVES.contains(key)) problems.add("line " + lineNo + ": unknown directive @" + key + " in [" + cur.name + "] (ignored)");
+                else if (key.equals("exp") && Jwt.seconds(val) == null)
+                    problems.add("line " + lineNo + ": @exp in [" + cur.name + "] needs epoch seconds (ignored)");
                 cur.directives.add(new String[]{key, val});
                 continue;
             }
             int colon = line.indexOf(':');
-            if (colon > 0) cur.headers.add(new String[]{line.substring(0, colon).trim(), line.substring(colon + 1).trim()});
+            if (colon <= 0) {
+                problems.add("line " + lineNo + ": not a [name], Header: value or @directive line (ignored)");
+                continue;
+            }
+            String hn = line.substring(0, colon).trim();
+            String bad = headerNameProblem(hn);
+            if (bad != null) {
+                problems.add("line " + lineNo + " in [" + cur.name + "]: " + bad + " (ignored)");
+                continue;
+            }
+            cur.headers.add(new String[]{hn, line.substring(colon + 1).trim()});
         }
         for (Token t : out) t.resolve();
         boolean anyOwner = out.stream().anyMatch(t -> t.owner);
         if (!anyOwner && !out.isEmpty()) out.get(0).owner = true;
         // only one owner: the first marked one
-        boolean seen = false;
-        for (Token t : out) { if (t.owner && seen) t.owner = false; if (t.owner) seen = true; }
+        Token first = null;
+        for (Token t : out) {
+            if (t.owner && first != null) {
+                t.owner = false;
+                problems.add("[" + t.name + "] is also marked @owner; only [" + first.name + "] is used as the owner token");
+            }
+            if (t.owner && first == null) first = t;
+        }
+        for (Token t : out) {
+            if (t.headers.isEmpty())
+                problems.add("[" + t.name + "] has no header line: it is sent without credentials"
+                        + (t.owner ? " and, as the owner token, every endpoint will be UNUSABLE" : ""));
+        }
         return out;
+    }
+
+    /** Null when {@code name} is a valid HTTP header name (RFC 9110 token characters), else the reason. */
+    public static String headerNameProblem(String name) {
+        if (name == null || name.isEmpty()) return "empty header name";
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || "!#$%&'*+-.^_`|~".indexOf(c) >= 0;
+            if (!ok) return "\"" + name + "\" is not a valid header name";
+        }
+        return null;
     }
 
     private static int indexOfSep(String d) {
@@ -126,7 +194,7 @@ public final class Token {
                 case "expect" -> expectReject = v.toLowerCase(Locale.ROOT).startsWith("rej")
                         || v.toLowerCase(Locale.ROOT).startsWith("deny");
                 case "deny", "reject" -> expectReject = true;
-                default -> { /* unknown directive: ignored, kept as a note */ }
+                default -> { /* unknown directive: reported by problems(), otherwise ignored */ }
             }
         }
     }

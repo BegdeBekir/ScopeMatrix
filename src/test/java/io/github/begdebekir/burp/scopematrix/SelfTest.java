@@ -68,6 +68,51 @@ public final class SelfTest {
         T.check("describe shows scope", ts.get(1).describe(now).contains("orders:read"));
         T.check("empty text = no tokens", Token.parse("# nothing\n").isEmpty());
 
+        // ---- token box validation (shown inline under the box)
+        String okBox = "[full]\n@owner\nAuthorization: Bearer " + full + "\n[readonly]\nAuthorization: Bearer " + ro + "\n";
+        T.check("valid token box: no problems", Token.problems(okBox).isEmpty());
+        T.check("empty box: 'No tokens defined'", Token.problems("# nothing\n").get(0).startsWith("No tokens defined"));
+        T.check("one token: asks for another", Token.problems("[a]\nAuthorization: Bearer x\n").get(0).startsWith("Only one token"));
+        T.check("unknown directive reported", String.join("|", Token.problems(okBox + "@scpoe read\n")).contains("unknown directive @scpoe"));
+        T.check("non-header line reported", String.join("|", Token.problems(okBox + "Bearer abc\n")).contains("line 6: not a [name]"));
+        T.check("invalid header name reported", String.join("|", Token.problems(okBox + "X Api Key: 1\n")).contains("is not a valid header name"));
+        T.check("@exp without a number reported", String.join("|", Token.problems(okBox + "@exp tomorrow\n")).contains("@exp in [readonly] needs epoch seconds"));
+        T.check("token without header reported", String.join("|", Token.problems(okBox + "[empty]\n@scope read\n")).contains("[empty] has no header line"));
+        T.check("second @owner reported", String.join("|", Token.problems(okBox + "[b]\n@owner\nAuthorization: Bearer y\n")).contains("[b] is also marked @owner"));
+        List<Token> dup = Token.parse("[a]\nAuthorization: Bearer x\n[a]\nAuthorization: Bearer y\n");
+        T.eq("duplicate name renamed (distinct matrix columns)", "a#2", dup.get(1).name);
+        T.check("duplicate name reported", String.join("|", Token.problems("[a]\nAuthorization: Bearer x\n[A]\nAuthorization: Bearer y\n")).contains("is used twice"));
+        T.check("invalid header line not applied", Token.parse("[a]\nBad Header: 1\n").get(0).headers.isEmpty());
+        T.check("valid header name", Token.headerNameProblem("X-Api-Key") == null);
+        T.check("header name with ( is invalid", Token.headerNameProblem("X(y") != null);
+
+        // ---- other settings validation
+        T.check("read-back blank is fine", Judge.readBackProblem("  ") == null);
+        T.check("read-back absolute path is fine", Judge.readBackProblem("/api/data/1") == null);
+        T.check("read-back URL is fine", Judge.readBackProblem("https://h/api/x") == null);
+        T.check("read-back relative path rejected", Judge.readBackProblem("api/data") != null);
+        T.check("read-back URL without host rejected", Judge.readBackProblem("https://") != null);
+        T.check("read-back with a space rejected", Judge.readBackProblem("/a b") != null);
+        List<String> sp = ScopeMatrixExtension.settingsProblems("Authorization, X(y", "api/data", true);
+        T.eq("two settings problems", 2, sp.size());
+        T.check("bad strip header named", sp.get(0).contains("Extra headers to strip") && sp.get(0).contains("X(y"));
+        T.check("bad read-back says the confirmation is skipped", sp.get(1).contains("write confirmation will be skipped"));
+        T.check("valid settings: no problems", ScopeMatrixExtension.settingsProblems("Authorization, X-Api-Key", "/x", true).isEmpty());
+
+        // ---- active scan selection
+        T.check("scan: GET with token header", Judge.scanCandidate("GET", "/api/data", true, false));
+        T.check("scan: GET without token header skipped", !Judge.scanCandidate("GET", "/api/data", false, false));
+        T.check("scan: POST skipped by default", !Judge.scanCandidate("POST", "/api/data", true, false));
+        T.check("scan: PUT when writes allowed", Judge.scanCandidate("PUT", "/api/data/1", true, true));
+        T.check("scan: DELETE never", !Judge.scanCandidate("DELETE", "/api/data/1", true, true));
+        T.check("scan: OPTIONS never", !Judge.scanCandidate("OPTIONS", "/api/data", true, true));
+        T.check("scan: static file skipped", !Judge.scanCandidate("GET", "/static/app.js", true, true));
+
+        // ---- descriptive name
+        T.check("name has brand and description", ScopeMatrixExtension.NAME.startsWith("ScopeMatrix \u2013 ")
+                && ScopeMatrixExtension.NAME.contains("OAuth Token"));
+        T.eq("tab keeps the brand", "ScopeMatrix", ScopeMatrixExtension.TAB);
+
         // ---- read-only scope judgement
         T.check("read is read-only", Judge.readOnlyScope(List.of("read")));
         T.check("orders:read + openid is read-only", Judge.readOnlyScope(List.of("orders:read", "openid")));
@@ -160,6 +205,10 @@ public final class SelfTest {
         T.check("markdown table header", m.toMarkdown("t").contains("| Endpoint | (no token) | full | expired |"));
         m.clear();
         T.check("clear empties the matrix", m.endpoints().isEmpty() && m.tokens().isEmpty());
+        Matrix small = new Matrix(3);
+        for (int i = 1; i <= 5; i++) small.put("GET http://h/e" + i, "full", "ACCEPTED");
+        T.eq("matrix is bounded", 3, small.endpoints().size());
+        T.eq("oldest rows dropped first", "GET http://h/e3", small.endpoints().get(0));
 
         T.done();
     }

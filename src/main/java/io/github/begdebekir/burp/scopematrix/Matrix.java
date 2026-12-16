@@ -10,12 +10,29 @@ import java.util.Map;
 /**
  * The token × endpoint matrix: one row per endpoint (method + URL), one column per token, each cell the verdict
  * text ({@code ACCEPTED}, {@code REJECTED}, {@code UNKNOWN}, {@code ACCEPTED [expired]}…). Thread-safe; exports to
- * CSV, Markdown and HTML (all cell text escaped).
+ * CSV, Markdown and HTML (all cell text escaped). Holds only short strings and at most {@link #MAX_ENDPOINTS} rows.
  */
 public final class Matrix {
     public static final String NO_TOKEN = "(no token)";
+    /** Upper bound on endpoints kept in memory (active scans can feed many); the oldest rows are dropped first. */
+    public static final int MAX_ENDPOINTS = 5000;
+    private final int maxEndpoints;
     private final List<String> tokens = new ArrayList<>();
-    private final Map<String, Map<String, String>> rows = new LinkedHashMap<>();
+    private final Map<String, Map<String, String>> rows;
+
+    public Matrix() {
+        this(MAX_ENDPOINTS);
+    }
+
+    Matrix(int maxEndpoints) {
+        this.maxEndpoints = Math.max(1, maxEndpoints);
+        this.rows = new LinkedHashMap<>() {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Map<String, String>> eldest) {
+                return size() > Matrix.this.maxEndpoints;
+            }
+        };
+    }
 
     public synchronized void put(String endpoint, String token, String cell) {
         if (!tokens.contains(token)) {

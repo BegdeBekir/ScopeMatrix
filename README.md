@@ -33,6 +33,8 @@ another issuer/tenant, or a read-only scope used for a write.
 - **Automatic flags for the clear cases**: expired token accepted, token for another audience accepted, token from another issuer/tenant accepted, read-only-scope token accepted on POST/PUT/PATCH/DELETE (High); a non-allowed client (when you list the allowed clients) and tokens you marked `@expect reject` are also flagged.
 - **Optional write confirmation**: for accepted writes, reads the resource back as the owner before and after to show the write really changed state.
 - **Batch mode**: build the matrix for every in-scope API request in Proxy history that carries the owner's token header (reads only unless writes are allowed; DELETE never; capped).
+- **Active scan check** (Burp Suite Professional): once two tokens are set, Burp's active scanner builds the matrix row of every audited request that carries a token header and reports flagged cells as scanner issues (GET only unless writes are allowed; DELETE never).
+- **Settings checked as you type**: unknown `@` directives, ignored lines, invalid header names, tokens without a header, duplicate names and a malformed read-back path are shown in red next to the field; a phase skipped because of a bad setting is stated in the affected cells.
 - Matrix tab with **CSV / Markdown / HTML export**, per-cell evidence (owner, no-token and token requests), Burp scanner issues for flagged cells, results and tokens saved in the project.
 
 ## Compared with similar extensions
@@ -77,7 +79,8 @@ another issuer/tenant, or a read-only scope used for a write.
 2. Open the **ScopeMatrix** tab and paste them as `[name]` blocks in *Tokens*; mark the full token with `@owner` (or put it first). Click **Parse tokens** to check the decoded claims, then **Save settings**.
 3. Right-click one or more API requests anywhere in Burp → **ScopeMatrix: build token matrix**. To import the `Authorization` header of a request as a new token, use **ScopeMatrix: import token from this request**.
 4. Read the **Matrix** tab (rows = endpoints, columns = tokens); red cells are flagged. The **Cells** tab holds the evidence for every cell.
-5. Optional: **Run on Proxy history** for every in-scope, token-carrying API request; tick *Include POST/PUT/PATCH from Proxy history* to include writes.
+5. Optional: **Run on Proxy history** for every in-scope, token-carrying API request; tick *Include POST/PUT/PATCH in Proxy-history runs and active scans* to include writes.
+6. Optional (Professional): run an **active scan** on the API; with *Run during active scans* ticked, ScopeMatrix builds the matrix row for each audited request that carries a token header and reports flagged cells as scanner issues.
 
 ## Settings
 
@@ -87,9 +90,9 @@ another issuer/tenant, or a read-only scope used for a write.
 - **Extra headers to strip** — removed for the no-token baseline and before each token is applied (in addition to the tokens' own headers).
 - **Write read-back path** — optional path read by the write confirmation (default: the same path).
 - **Match threshold**, **Delay (ms)**, **Clock skew (s)** for `exp`, **Max endpoints** for batch mode.
-- **Confirm accepted writes with an owner read-back**, **Allow replaying DELETE requests** (off), **Include POST/PUT/PATCH from Proxy history** (off), **Only in-scope requests** (on), **Report flagged cells as Burp issues** (on).
+- **Confirm accepted writes with an owner read-back**, **Allow replaying DELETE requests** (off, manual runs only), **Include POST/PUT/PATCH in Proxy-history runs and active scans** (off), **Only in-scope requests** (on), **Report flagged cells as Burp issues** (on), **Run during active scans** (on; does nothing until two tokens are set).
 
-Nothing is sent until you choose the context-menu action or the batch button. Scanner issues need Burp Suite Professional; everything else works in Community.
+Malformed values are shown in red next to the field as you type and when you save. Outside active scans, nothing is sent until you choose the context-menu action or the batch button. The active scan check and scanner issues need Burp Suite Professional; everything else works in Community.
 
 Settings are stored with Burp's extension preferences and survive restarts.
 
@@ -164,18 +167,18 @@ build.sh / build.ps1                         one-command build without Maven
 | [WriteProof](https://github.com/BegdeBekir/WriteProof) | Verify broken access control on writes (POST/PUT/PATCH/DELETE) by reading the resource back |
 | [SessionLifecycle](https://github.com/BegdeBekir/SessionLifecycle) | Verify sessions/tokens die on logout, password change, expiry, fixation and refresh reuse |
 | **ScopeMatrix** (this one) | Test if an API enforces OAuth token scope, audience, client and expiry (token × endpoint) |
-| [ForbiddenMapper](https://github.com/BegdeBekir/ForbiddenMapper) | Map the content behind a 401/403 and find children where access control is not enforced |
-| [InputTrail](https://github.com/BegdeBekir/InputTrail) | Map where an input resurfaces across the app: stored XSS and CSV injection sinks |
+| [ForbiddenMapper](https://github.com/BegdeBekir/ForbiddenMapper) | Map what exists behind a 401/403 and find children where access control is missing |
+| [InputTrail](https://github.com/BegdeBekir/InputTrail) | Second-order sink mapper: where stored input resurfaces, for stored XSS and CSV injection |
 | [TemplateTrap](https://github.com/BegdeBekir/TemplateTrap) | SSTI detection and template-engine fingerprinting |
 | [SSRF-Pivot](https://github.com/BegdeBekir/SSRF-Pivot) | Map what a confirmed SSRF can reach and test whether its URL filter is consistent |
-| [PropertyScope](https://github.com/BegdeBekir/PropertyScope) | Find over-exposed and mass-assignable JSON object properties (OWASP API3:2023) |
+| [PropertyScope](https://github.com/BegdeBekir/PropertyScope) | Mass assignment proven by read-back; data exposure judged against the app's client code |
 | [ResetPoison](https://github.com/BegdeBekir/ResetPoison) | Prove password-reset link poisoning with Burp Collaborator, one host input at a time |
 | [CacheKey-Mapper](https://github.com/BegdeBekir/CacheKey-Mapper) | Map what a web cache keys on: params, query, path case, slash, Host port, headers, TTL |
 | [RaceForge](https://github.com/BegdeBekir/RaceForge) | Find race candidates, confirm races by state read-back, test attempt-limit bypass races |
 | [GraphQL-AccessMatrix](https://github.com/BegdeBekir/GraphQL-AccessMatrix) | Role-based access-control matrix for GraphQL operations, fields and Relay objects |
 | [ChunkHunter](https://github.com/BegdeBekir/ChunkHunter) | Find and read the SPA JavaScript chunks your browser never loaded (webpack, Vite, Next.js) |
 | [TakeoverWatch](https://github.com/BegdeBekir/TakeoverWatch) | Subdomain takeover detection (CNAME + fingerprints) |
-| [UploadExposure](https://github.com/BegdeBekir/UploadExposure) | Audit stored uploads: access control, predictable names, headers, EXIF, signed URLs |
+| [UploadExposure](https://github.com/BegdeBekir/UploadExposure) | Audit the stored upload: who can read it, guessable names, serving headers, signed URLs |
 
 ## Legal disclaimer
 

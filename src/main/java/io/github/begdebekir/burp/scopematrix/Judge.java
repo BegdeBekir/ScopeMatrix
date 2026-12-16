@@ -220,6 +220,37 @@ public final class Judge {
         return !isWrite(m) || includeWrites;
     }
 
+    /**
+     * Should Burp's active scanner run the matrix on this base request? Only when it carries one of the token headers
+     * (an authenticated API call), is not a static file, and is a read, unless writes were explicitly allowed.
+     * DELETE and other non-read verbs are never replayed by the scanner.
+     */
+    public static boolean scanCandidate(String method, String pathWithoutQuery, boolean carriesToken, boolean includeWrites) {
+        if (!carriesToken) return false;
+        if (pathWithoutQuery != null && STATIC.matcher(pathWithoutQuery).find()) return false;
+        String m = method == null ? "" : method.toUpperCase(Locale.ROOT);
+        if (m.equals("GET")) return true;
+        if (m.equals("POST") || m.equals("PUT") || m.equals("PATCH")) return includeWrites;
+        return false;
+    }
+
+    /**
+     * Problem with the "Write read-back path" setting, or null when it is usable: blank (= the same path), an
+     * absolute path starting with {@code /}, or an http(s) URL.
+     */
+    public static String readBackProblem(String v) {
+        if (v == null || v.isBlank()) return null;
+        String s = v.trim();
+        if (s.chars().anyMatch(Character::isWhitespace)) return "the read-back path must not contain spaces";
+        if (s.startsWith("/")) return null;
+        String l = s.toLowerCase(Locale.ROOT);
+        if (l.startsWith("http://") || l.startsWith("https://")) {
+            String rest = s.substring(s.indexOf("://") + 3);
+            return rest.isEmpty() || rest.startsWith("/") ? "the read-back URL has no host" : null;
+        }
+        return "the read-back path must start with / or be an http(s) URL";
+    }
+
     /** Matrix row key: method + URL without the query string. */
     public static String endpointKey(String method, String url) {
         String u = url == null ? "" : url;
